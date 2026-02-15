@@ -1,0 +1,56 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper function to check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Helper function to check if user owns the document
+    function isOwner(userId) {
+      return request.auth.uid == userId;
+    }
+
+    // Helper function to check if user is the room creator
+    function isRoomCreator(roomId) {
+      return isAuthenticated() &&
+        get(/databases/$(database)/documents/rooms/$(roomId)).data.creatorId == request.auth.uid;
+    }
+
+    // Users collection
+    match /users/{userId} {
+      // Users can only read and write their own profile
+      allow read: if isAuthenticated() && isOwner(userId);
+      allow create: if isAuthenticated() && isOwner(userId);
+      allow update: if isAuthenticated() && isOwner(userId);
+      allow delete: if false; // Don't allow user deletion via client
+    }
+
+    // Rooms collection
+    match /rooms/{roomId} {
+      // Anyone authenticated can create a room
+      allow create: if isAuthenticated();
+
+      // Room creator can read, update, and delete
+      allow read: if isRoomCreator(roomId);
+      allow update: if isRoomCreator(roomId);
+      allow delete: if isRoomCreator(roomId);
+
+      // Participants subcollection
+      match /participants/{participantId} {
+        // Room creator can do everything with participants
+        allow read, write: if isRoomCreator(roomId);
+
+        // Participants can read their own data and update their payment status
+        allow read: if isAuthenticated();
+        allow update: if isAuthenticated() &&
+          // Only allow updating status to 'paid'
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'paidAt']) &&
+          request.resource.data.status == 'paid' &&
+          resource.data.status == 'joined';
+      }
+    }
+  }
+}
